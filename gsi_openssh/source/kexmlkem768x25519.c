@@ -855,7 +855,6 @@ kex_kem_mlkem_nist_keypair(struct kex *kex, size_t mlkem_bytes_len, size_t nist_
 	u_char *cp = NULL;
 	size_t need;
 	int r = SSH_ERR_INTERNAL_ERROR;
-	u_char *client_key = NULL;
 
 	if ((buf = sshbuf_new()) == NULL)
 		return SSH_ERR_ALLOC_FAIL;
@@ -863,27 +862,28 @@ kex_kem_mlkem_nist_keypair(struct kex *kex, size_t mlkem_bytes_len, size_t nist_
 	if ((r = sshbuf_reserve(buf, need, &cp)) != 0)
 		goto out;
 
-	if (mlkem_bytes_len == crypto_kem_mlkem768_PUBLICKEYBYTES) {
-		client_key = kex->mlkem768_client_key;
-		r = mlkem768_keypair_gen(cp, client_key);
+	switch (mlkem_bytes_len) {
+		case crypto_kem_mlkem768_PUBLICKEYBYTES:
+			if ((r = mlkem768_keypair_gen(cp, kex->mlkem768_client_key)) != 0)
+				goto out;
+			break;
+		case crypto_kem_mlkem1024_PUBLICKEYBYTES:
+			if ((r = mlkem1024_keypair_gen(cp, kex->mlkem1024_client_key)) != 0)
+				goto out;
+			break;
+		default: /* unexpected mlkem_bytes_len: cannot get client_key */
+			r = SSH_ERR_INTERNAL_ERROR;
+			goto out;
 	}
 
-	if (mlkem_bytes_len == crypto_kem_mlkem1024_PUBLICKEYBYTES) {
-		client_key = kex->mlkem1024_client_key;
-		r = mlkem1024_keypair_gen(cp, client_key);
-	}
-
-	if (client_key == NULL)
-		goto out;
-
-	if (r != 0)
-		goto out;
 #ifdef DEBUG_KEXECDH
 	dump_digest("client public key mlkemXXX:", cp, mlkem_bytes_len);
 #endif
 	cp += mlkem_bytes_len;
-	if ((kex->ec_hybrid_client_key = nist_pkey_keygen(nist_bytes_len)) == NULL)
+	if ((kex->ec_hybrid_client_key = nist_pkey_keygen(nist_bytes_len)) == NULL) {
+		r = SSH_ERR_INTERNAL_ERROR;
 		goto out;
+	}
 
 	if ((r = get_uncompressed_ec_pubkey(kex->ec_hybrid_client_key, cp, nist_bytes_len)) != 0)
 		goto out;
