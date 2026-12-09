@@ -665,9 +665,14 @@ buf2nist_key(const unsigned char *pub_key_buf, size_t pub_key_len)
 	EVP_PKEY_CTX *ctx = NULL;
 	OSSL_PARAM params[3];
 	const char *curve_name = len2curve_name(pub_key_len);
+	char curve_name_buf[6];
 
-	if (curve_name == NULL)
+	/* Check curve_name is set and not too large */
+	if (curve_name == NULL || strlen(curve_name)>5)
 		return NULL;
+	/* Copy const char* curve_name to mutable buffer, incl trailing \0 */
+	strncpy(curve_name_buf, curve_name, 6);
+
 
 	ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
 	if (!ctx)
@@ -676,7 +681,7 @@ buf2nist_key(const unsigned char *pub_key_buf, size_t pub_key_len)
 	if (EVP_PKEY_fromdata_init(ctx) <= 0)
 		goto err;
 
-	params[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, curve_name, 0);
+	params[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, curve_name_buf, 0);
 	params[1] = OSSL_PARAM_construct_octet_string(
 			OSSL_PKEY_PARAM_PUB_KEY, (void *)pub_key_buf, pub_key_len);
 	params[2] = OSSL_PARAM_construct_end();
@@ -740,12 +745,16 @@ static EVP_PKEY *
 nist_pkey_keygen(size_t pub_key_len)
 {
 	const char *curve_name = len2curve_name(pub_key_len);
+	char curve_name_buf[6];
 	EVP_PKEY_CTX *pctx = NULL;
 	EVP_PKEY *pkey = NULL;
 	OSSL_PARAM params[2];
 
-	if (curve_name == NULL)
+	/* Check curve_name is set and not too large */
+	if (curve_name == NULL || strlen(curve_name)>5)
 		return NULL;
+	/* Copy const char* curve_name to mutable buffer, incl trailing \0 */
+	strncpy(curve_name_buf, curve_name, 6);
 
 	pctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
 	if (!pctx)
@@ -756,7 +765,7 @@ nist_pkey_keygen(size_t pub_key_len)
 		return NULL;
 	}
 
-	params[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, curve_name, 0);
+	params[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, curve_name_buf, 0);
 	params[1] = OSSL_PARAM_construct_end();
 
 	if (EVP_PKEY_CTX_set_params(pctx, params) <= 0
@@ -816,10 +825,11 @@ get_uncompressed_ec_pubkey(EVP_PKEY *pkey, unsigned char *buf, size_t buf_len)
 {
     OSSL_PARAM params[2];
     size_t required_len = 0, out_len = 0;
+    char param_buf[13] = "uncompressed";
 
     params[0] = OSSL_PARAM_construct_utf8_string(
         OSSL_PKEY_PARAM_EC_POINT_CONVERSION_FORMAT,
-        "uncompressed", 0);
+        param_buf, 0);
     params[1] = OSSL_PARAM_construct_end();
 
     if (EVP_PKEY_set_params(pkey, params) <= 0
@@ -840,7 +850,7 @@ get_uncompressed_ec_pubkey(EVP_PKEY *pkey, unsigned char *buf, size_t buf_len)
 		return 0;
 	    }
 	} else {
-	    debug_f("Unexpected length of uncompressed public key: expected %d, got %d", buf_len, required_len);
+	    debug_f("Unexpected length of uncompressed public key: expected %lu, got %lu", buf_len, required_len);
 	    return SSH_ERR_LIBCRYPTO_ERROR;
 	}
     }
