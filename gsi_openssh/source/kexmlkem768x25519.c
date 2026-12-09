@@ -989,9 +989,9 @@ kex_kem_mlkem_nist_enc(struct kex *kex, const char *nist_curve,
 		goto out;
 	}
 
-	if ((r = get_uncompressed_ec_pubkey(server_key, server_pub, server_key_len) != 0) ||
+	if ((r = get_uncompressed_ec_pubkey(server_key, server_pub, server_key_len)) != 0 ||
 	    (r = sshbuf_put(buf, secret, sizeof(secret))) != 0 ||
-	    (r = sshbuf_put(server_blob, enc_out, enc_out_len) != 0)||
+	    (r = sshbuf_put(server_blob, enc_out, enc_out_len)) != 0 ||
 	    (r = sshbuf_put(server_blob, server_pub, server_key_len)) != 0)
 		goto out;
 
