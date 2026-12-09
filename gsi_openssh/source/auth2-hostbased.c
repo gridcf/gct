@@ -134,7 +134,7 @@ userauth_hostbased(struct ssh *ssh, const char *method)
 	    (authctxt->role
 	    ? ( (r = sshbuf_put_u32(b, strlen(authctxt->user)+strlen(authctxt->role)+1)) != 0 ||
 	        (r = sshbuf_put(b, authctxt->user, strlen(authctxt->user))) != 0 ||
-	        (r = sshbuf_put_u8(b, '/') != 0) ||
+	        (r = sshbuf_put_u8(b, '/')) != 0 ||
 	        (r = sshbuf_put(b, authctxt->role, strlen(authctxt->role))) != 0)
 	    : (r = sshbuf_put_cstring(b, authctxt->user)) != 0) ||
 #else
