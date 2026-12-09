@@ -665,9 +665,14 @@ buf2nist_key(const unsigned char *pub_key_buf, size_t pub_key_len)
 	EVP_PKEY_CTX *ctx = NULL;
 	OSSL_PARAM params[3];
 	const char *curve_name = len2curve_name(pub_key_len);
+	char curve_name_buf[6];
 
-	if (curve_name == NULL)
+	/* Check curve_name is set and not too large */
+	if (curve_name == NULL || strlen(curve_name)>5)
 		return NULL;
+	/* Copy const char* curve_name to mutable buffer, incl trailing \0 */
+	strncpy(curve_name_buf, curve_name, 6);
+
 
 	ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
 	if (!ctx)
@@ -676,7 +681,7 @@ buf2nist_key(const unsigned char *pub_key_buf, size_t pub_key_len)
 	if (EVP_PKEY_fromdata_init(ctx) <= 0)
 		goto err;
 
-	params[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, curve_name, 0);
+	params[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, curve_name_buf, 0);
 	params[1] = OSSL_PARAM_construct_octet_string(
 			OSSL_PKEY_PARAM_PUB_KEY, (void *)pub_key_buf, pub_key_len);
 	params[2] = OSSL_PARAM_construct_end();
@@ -740,12 +745,16 @@ static EVP_PKEY *
 nist_pkey_keygen(size_t pub_key_len)
 {
 	const char *curve_name = len2curve_name(pub_key_len);
+	char curve_name_buf[6];
 	EVP_PKEY_CTX *pctx = NULL;
 	EVP_PKEY *pkey = NULL;
 	OSSL_PARAM params[2];
 
-	if (curve_name == NULL)
+	/* Check curve_name is set and not too large */
+	if (curve_name == NULL || strlen(curve_name)>5)
 		return NULL;
+	/* Copy const char* curve_name to mutable buffer, incl trailing \0 */
+	strncpy(curve_name_buf, curve_name, 6);
 
 	pctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
 	if (!pctx)
@@ -756,7 +765,7 @@ nist_pkey_keygen(size_t pub_key_len)
 		return NULL;
 	}
 
-	params[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, curve_name, 0);
+	params[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, curve_name_buf, 0);
 	params[1] = OSSL_PARAM_construct_end();
 
 	if (EVP_PKEY_CTX_set_params(pctx, params) <= 0
@@ -816,10 +825,11 @@ get_uncompressed_ec_pubkey(EVP_PKEY *pkey, unsigned char *buf, size_t buf_len)
 {
     OSSL_PARAM params[2];
     size_t required_len = 0, out_len = 0;
+    char param_buf[13] = "uncompressed";
 
     params[0] = OSSL_PARAM_construct_utf8_string(
         OSSL_PKEY_PARAM_EC_POINT_CONVERSION_FORMAT,
-        "uncompressed", 0);
+        param_buf, 0);
     params[1] = OSSL_PARAM_construct_end();
 
     if (EVP_PKEY_set_params(pkey, params) <= 0
@@ -840,7 +850,7 @@ get_uncompressed_ec_pubkey(EVP_PKEY *pkey, unsigned char *buf, size_t buf_len)
 		return 0;
 	    }
 	} else {
-	    debug_f("Unexpected length of uncompressed public key: expected %d, got %d", buf_len, required_len);
+	    debug_f("Unexpected length of uncompressed public key: expected %lu, got %lu", buf_len, required_len);
 	    return SSH_ERR_LIBCRYPTO_ERROR;
 	}
     }
@@ -855,7 +865,6 @@ kex_kem_mlkem_nist_keypair(struct kex *kex, size_t mlkem_bytes_len, size_t nist_
 	u_char *cp = NULL;
 	size_t need;
 	int r = SSH_ERR_INTERNAL_ERROR;
-	u_char *client_key = NULL;
 
 	if ((buf = sshbuf_new()) == NULL)
 		return SSH_ERR_ALLOC_FAIL;
@@ -863,27 +872,28 @@ kex_kem_mlkem_nist_keypair(struct kex *kex, size_t mlkem_bytes_len, size_t nist_
 	if ((r = sshbuf_reserve(buf, need, &cp)) != 0)
 		goto out;
 
-	if (mlkem_bytes_len == crypto_kem_mlkem768_PUBLICKEYBYTES) {
-		client_key = kex->mlkem768_client_key;
-		r = mlkem768_keypair_gen(cp, client_key);
+	switch (mlkem_bytes_len) {
+		case crypto_kem_mlkem768_PUBLICKEYBYTES:
+			if ((r = mlkem768_keypair_gen(cp, kex->mlkem768_client_key)) != 0)
+				goto out;
+			break;
+		case crypto_kem_mlkem1024_PUBLICKEYBYTES:
+			if ((r = mlkem1024_keypair_gen(cp, kex->mlkem1024_client_key)) != 0)
+				goto out;
+			break;
+		default: /* unexpected mlkem_bytes_len: cannot get client_key */
+			r = SSH_ERR_INTERNAL_ERROR;
+			goto out;
 	}
 
-	if (mlkem_bytes_len == crypto_kem_mlkem1024_PUBLICKEYBYTES) {
-		client_key = kex->mlkem1024_client_key;
-		r = mlkem1024_keypair_gen(cp, client_key);
-	}
-
-	if (client_key == NULL)
-		goto out;
-
-	if (r != 0)
-		goto out;
 #ifdef DEBUG_KEXECDH
 	dump_digest("client public key mlkemXXX:", cp, mlkem_bytes_len);
 #endif
 	cp += mlkem_bytes_len;
-	if ((kex->ec_hybrid_client_key = nist_pkey_keygen(nist_bytes_len)) == NULL)
+	if ((kex->ec_hybrid_client_key = nist_pkey_keygen(nist_bytes_len)) == NULL) {
+		r = SSH_ERR_INTERNAL_ERROR;
 		goto out;
+	}
 
 	if ((r = get_uncompressed_ec_pubkey(kex->ec_hybrid_client_key, cp, nist_bytes_len)) != 0)
 		goto out;
@@ -974,12 +984,14 @@ kex_kem_mlkem_nist_enc(struct kex *kex, const char *nist_curve,
 		goto out;
 
 	/* generate ECDH key pair, store server pubkey after ciphertext */
-	server_key = nist_pkey_keygen(server_key_len);
+	if ((server_key = nist_pkey_keygen(server_key_len)) == NULL) {
+		r = SSH_ERR_INTERNAL_ERROR;
+		goto out;
+	}
 
-	if ((server_key == NULL) ||
-	    (r = get_uncompressed_ec_pubkey(server_key, server_pub, server_key_len) != 0) ||
+	if ((r = get_uncompressed_ec_pubkey(server_key, server_pub, server_key_len)) != 0 ||
 	    (r = sshbuf_put(buf, secret, sizeof(secret))) != 0 ||
-	    (r = sshbuf_put(server_blob, enc_out, enc_out_len) != 0)||
+	    (r = sshbuf_put(server_blob, enc_out, enc_out_len)) != 0 ||
 	    (r = sshbuf_put(server_blob, server_pub, server_key_len)) != 0)
 		goto out;
 
